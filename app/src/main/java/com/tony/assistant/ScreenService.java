@@ -105,7 +105,26 @@ public class ScreenService extends AccessibilityService {
             return null;
         }
         if (what.equals("shutter")) return shutter();
+        if (what.equals("send")) return sendButton();
         return tapOne(what);
+    }
+
+    /** The Send button (WhatsApp, Messages, Gmail...): exact name, pressed with a finger-like tap. */
+    private String sendButton() {
+        for (AccessibilityNodeInfo n : allNodes()) {
+            if (!n.isVisibleToUser()) continue;
+            String l = label(n);
+            String id = n.getViewIdResourceName() == null ? "" : n.getViewIdResourceName().toLowerCase(java.util.Locale.ROOT);
+            boolean isSend = l.matches("(?i)send|send message|send sms|send email|send button|send mms") || id.endsWith(":id/send") || id.endsWith("send_button") || id.endsWith(":id/send_btn");
+            if (!isSend) continue;
+            Rect r = new Rect(); n.getBoundsInScreen(r);
+            android.util.Log.i("Tony", "send button \"" + l + "\" " + id + " at " + r.centerX() + "," + r.centerY());
+            if (tapAt(r.centerX(), r.centerY())) return l.isEmpty() ? "Send" : l;
+            AccessibilityNodeInfo c = clickable(n);
+            if (c != null && c.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return "Send";
+        }
+        android.util.Log.i("Tony", "no send button on screen");
+        return null;
     }
 
     /** The camera's shutter, in any camera app: by name, by its internal id, or the big round button at the bottom center. */
@@ -193,11 +212,39 @@ public class ScreenService extends AccessibilityService {
                 if (pkg != null && !pkg.equals(String.valueOf(n.getPackageName()))) continue;
                 String l = label(n);
                 if (!l.equalsIgnoreCase(want)) continue;
-                AccessibilityNodeInfo c = clickable(n);
-                if (c != null && c.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return l;
+                if (press(n)) return l;
+            }
+        }
+        // Buttons with only an icon: match the view id ("…:id/btn_stop" for "Stop").
+        for (String want : labels) {
+            String w = want.toLowerCase(java.util.Locale.ROOT).replace(' ', '_');
+            for (AccessibilityNodeInfo n : allNodes()) {
+                if (!n.isVisibleToUser() || n.getViewIdResourceName() == null) continue;
+                if (pkg != null && !pkg.equals(String.valueOf(n.getPackageName()))) continue;
+                String id = n.getViewIdResourceName().toLowerCase(java.util.Locale.ROOT);
+                id = id.substring(id.indexOf('/') + 1);
+                if (id.equals(w) || id.endsWith("_" + w) || id.startsWith(w + "_") || id.contains("_" + w + "_")) {
+                    if (press(n)) { android.util.Log.i("Tony", "tapExact by id: " + id); return want; }
+                }
             }
         }
         return null;
+    }
+
+    /** Debug: the view ids of clickable things on screen. */
+    String idsOnScreen() {
+        StringBuilder sb = new StringBuilder();
+        for (AccessibilityNodeInfo n : allNodes()) if (n.isClickable() && n.isVisibleToUser()) sb.append(n.getViewIdResourceName()).append("=").append(label(n)).append(", ");
+        return sb.length() > 600 ? sb.substring(0, 600) : sb.toString();
+    }
+
+    /** Presses a node like a finger (many Xiaomi apps ignore accessibility clicks), else with a click. */
+    private boolean press(AccessibilityNodeInfo n) {
+        AccessibilityNodeInfo c = clickable(n);
+        Rect r = new Rect();
+        (c != null ? c : n).getBoundsInScreen(r);
+        if (!r.isEmpty() && tapAt(r.centerX(), r.centerY())) return true;
+        return c != null && c.performAction(AccessibilityNodeInfo.ACTION_CLICK);
     }
 
     private static int area(AccessibilityNodeInfo n) {
@@ -274,6 +321,62 @@ public class ScreenService extends AccessibilityService {
         return field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, b);
     }
 
+    // ---------------- alarm switches in the Clock app ----------------
+
+    private static String rowText(AccessibilityNodeInfo n) {
+        StringBuilder sb = new StringBuilder();
+        List<AccessibilityNodeInfo> list = new ArrayList<>();
+        walk(n, list, 0);
+        for (AccessibilityNodeInfo k : list) { String l = label(k); if (!l.isEmpty()) sb.append(l).append(' '); }
+        return sb.toString();
+    }
+
+    /**
+     * On the alarm list: switches the alarm with this time (24h, or all alarms when hour < 0) on or off.
+     * Returns how many were changed, or -1 when no matching alarm row was found.
+     */
+    int setAlarmSwitches(int hour, int minute, boolean on) {
+        int found = 0, changed = 0;
+        String[] want = hour < 0 ? null : new String[]{
+                String.format(java.util.Locale.ROOT, "%02d:%02d", hour, minute),
+                String.format(java.util.Locale.ROOT, "%d:%02d", hour, minute),
+                String.format(java.util.Locale.ROOT, "%02d:%02d", hour % 12 == 0 ? 12 : hour % 12, minute),
+                String.format(java.util.Locale.ROOT, "%d:%02d", hour % 12 == 0 ? 12 : hour % 12, minute)};
+        for (AccessibilityNodeInfo n : allNodes()) {
+            if (!n.isCheckable() || !n.isVisibleToUser()) continue;
+            AccessibilityNodeInfo row = n.getParent();
+            String text = row == null ? "" : rowText(row);
+            if (row != null && !text.matches("(?s).*\\b\\d{1,2}:\\d{2}\\b.*") && row.getParent() != null) { row = row.getParent(); text = rowText(row); }
+            if (!text.matches("(?s).*\\b\\d{1,2}:\\d{2}\\b.*")) continue; // not an alarm row
+            if (want != null) {
+                boolean match = false;
+                for (String w : want) if (text.matches("(?s).*(?<![\\d:])" + java.util.regex.Pattern.quote(w) + "(?![\\d]).*")) match = true;
+                // 12-hour clocks: make sure AM/PM fits when it is shown
+                if (match && text.matches("(?is).*\\b(am|pm)\\b.*")) match = text.toLowerCase(java.util.Locale.ROOT).contains(hour < 12 ? "am" : "pm");
+                if (!match) continue;
+            }
+            found++;
+            if (n.isChecked() != on) {
+                Rect r = new Rect(); n.getBoundsInScreen(r);
+                if (tapAt(r.centerX(), r.centerY())) changed++;
+                android.util.Log.i("Tony", "alarm switch " + (on ? "on" : "off") + ": " + text.trim());
+                break; // one at a time: the clock may show a question after each switch
+            }
+        }
+        return found == 0 ? -1 : changed;
+    }
+
+    /** Times of the alarms that are switched on, e.g. ["06:00", "21:30"]. */
+    List<String> enabledAlarms() {
+        List<String> out = new ArrayList<>();
+        for (AccessibilityNodeInfo n : allNodes()) {
+            if (!n.isCheckable() || !n.isChecked() || n.getParent() == null) continue;
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\b(\\d{1,2}:\\d{2})\\b").matcher(rowText(n.getParent()) + " " + (n.getParent().getParent() == null ? "" : rowText(n.getParent().getParent())));
+            if (m.find()) out.add(m.group(1));
+        }
+        return out;
+    }
+
     // ---------------- for the AI agent ----------------
 
     /** Elements of the last snapshot, by id. */
@@ -312,11 +415,13 @@ public class ScreenService extends AccessibilityService {
 
     boolean tapId(int id) {
         if (id < 0 || id >= snap.size()) return false;
-        AccessibilityNodeInfo n = snap.get(id), c = clickable(n);
-        if (c != null && c.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true;
+        AccessibilityNodeInfo n = snap.get(id);
         Rect r = new Rect();
         n.getBoundsInScreen(r);
-        return tapAt(r.centerX(), r.centerY());
+        // A finger-like tap works in apps that ignore accessibility clicks (Xiaomi apps, games, cameras).
+        if (!r.isEmpty() && tapAt(r.centerX(), r.centerY())) return true;
+        AccessibilityNodeInfo c = clickable(n);
+        return c != null && c.performAction(AccessibilityNodeInfo.ACTION_CLICK);
     }
 
     boolean typeId(int id, String text) {

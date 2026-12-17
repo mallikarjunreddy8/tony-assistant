@@ -45,11 +45,13 @@ final class Brain {
     private final Deque<String[]> history = new ArrayDeque<>();
     private static Brain shared;
     private android.content.SharedPreferences store;
+    private static android.content.Context ctxForApps;
 
     /** The one Brain of the app (same memory in the panel, lock screen and app). */
     static synchronized Brain get(android.content.Context c) {
         if (shared == null) {
             shared = new Brain();
+            ctxForApps = c.getApplicationContext();
             shared.store = c.getApplicationContext().getSharedPreferences("tony_memory", android.content.Context.MODE_PRIVATE);
             try {
                 JSONArray a = new JSONArray(shared.store.getString("history", "[]"));
@@ -131,14 +133,17 @@ final class Brain {
         StringBuilder recent = new StringBuilder();
         synchronized (this) { for (String[] t : history) recent.append(t[0].equals("model") ? "Tony: " : "User: ").append(t[1]).append('\n'); }
         String p = system(prefs) + "\n\nTony can run these built-in commands (examples, any names and values work):\n" + COMMANDS
+                + "\nMore built-in commands: search shoes in Flipkart | find biryani on Swiggy | install Instagram | uninstall Candy Crush | WhatsApp app info"
+                + "\nApps installed on this phone: " + Apps.names(ctxForApps) + "\n"
                 + "\nSeveral commands can be joined with \" and then \".\n\n"
                 + (recent.length() > 0 ? "Recent conversation:\n" + recent + "\n" : "")
                 + "The user just said: \"" + said + "\"\n\n"
                 + "Decide and reply with JSON only:\n"
+                + "Use a command ONLY if it clearly does exactly what the user asked; if not sure, choose agent.\n"
                 + "IMPORTANT: never guess live facts (weather, time, date, battery, news, the user's notes, calculations): use the built-in command that gets the real answer.\n"
                 + "{\"kind\":\"command\",\"text\":\"...\"} if one or more built-in commands do what the user wants. Write them in English in the example style, "
                 + "use real names from the request or the recent conversation (him or her = the person mentioned before), keep message texts in the user's words.\n"
-                + "{\"kind\":\"agent\",\"text\":\"short task\"} if it is something to do on the phone that the built-in commands cannot do (e.g. like a post, book a cab, change an app setting).\n"
+                + "{\"kind\":\"agent\",\"text\":\"short task\"} if the user wants something DONE or FOUND on the phone or inside any app that the built-in commands cannot do (e.g. find the Android version, like a post, book a cab, change an app setting, check my Amazon orders). Never just explain how to do it: choose agent.\n"
                 + "{\"kind\":\"reply\",\"text\":\"your spoken answer\"} for questions, chat and anything else.";
         JSONObject body = new JSONObject()
                 .put("contents", new JSONArray().put(new JSONObject().put("role", "user")
@@ -148,6 +153,11 @@ final class Brain {
         int a = out.indexOf('{'), b = out.lastIndexOf('}');
         JSONObject j = new JSONObject(a >= 0 && b > a ? out.substring(a, b + 1) : out);
         String kind = j.optString("kind", "reply"), text = j.optString("text", "").replaceAll("[*#_`]", "").trim();
+        // The user asked to DO something on the phone: always let the screen agent do it, never just explain.
+        if (kind.equals("reply") && Parser.isAction(said) && !Parser.isQuestion(said) && ctxForApps != null && Agent.ready(ctxForApps)) {
+            kind = "agent";
+            text = said;
+        }
         if (kind.equals("reply")) { remember("user", said); remember("model", text); }
         android.util.Log.i("Tony", "understood \"" + said + "\" as " + kind + ": " + text);
         return new String[]{kind, text};

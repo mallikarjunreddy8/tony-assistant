@@ -46,12 +46,17 @@ final class Agent {
     /** Set when the user must say yes before this tap happens. */
     private int confirmId = -1;
     private volatile boolean stopped;
+    private String lastScreen, lastAction;
+    private int sameCount;
+    private final java.util.Set<String> openedAlready = new java.util.HashSet<>();
 
     private Agent(Context ctx, Actions actions, ExecutorService worker, String goal) {
         this.ctx = ctx.getApplicationContext();
         this.actions = actions;
         this.worker = worker;
         this.goal = goal;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("^In the (.+?) app").matcher(goal);
+        if (m.find()) openedAlready.add(m.group(1).toLowerCase(Locale.ROOT)); // that app is already open
     }
 
     /** Ready when there is a free Gemini key and screen control is on. */
@@ -104,6 +109,12 @@ final class Agent {
             if (sc == null) { finish("Screen control is off. Please turn it on in Tony settings.", false); return; }
             steps++;
             String screen = sc.snapshot();
+            if (screen.equals(lastScreen) && lastAction != null) {
+                sameCount++;
+                history.add("The last action (" + lastAction + ") did NOT change the screen. Do something different.");
+                if (sameCount >= 3) { finish("I couldn't do that on this screen. Please tell me another way.", false); return; }
+            } else sameCount = 0;
+            lastScreen = screen;
             JSONObject act;
             try {
                 act = decide(prefs, screen);
@@ -116,6 +127,12 @@ final class Agent {
                 return;
             }
             String type = act.optString("action", "done");
+            lastAction = act.toString();
+            if (type.equals("open_app") && openedAlready.contains(act.optString("name").toLowerCase(Locale.ROOT))) {
+                history.add("The app " + act.optString("name") + " is ALREADY open on the screen. Use the elements of the current screen instead of opening it again.");
+                continue;
+            }
+            if (type.equals("open_app")) openedAlready.add(act.optString("name").toLowerCase(Locale.ROOT));
             Log.i(TAG, "step " + steps + ": " + act);
             switch (type) {
                 case "open_app": {
@@ -199,6 +216,7 @@ final class Agent {
             for (int i = 0; i < history.size(); i++) p.append(i + 1).append(". ").append(history.get(i)).append('\n');
             p.append('\n');
         }
+        p.append("Apps installed on this phone (for open_app): ").append(Apps.names(ctx)).append("\n\n");
         p.append("Current screen (only these ids exist):\n").append(screen).append('\n')
          .append("Reply with ONE JSON object and nothing else. Possible actions:\n")
          .append("{\"action\":\"open_app\",\"name\":\"Instagram\"}  - open an installed app\n")
@@ -209,6 +227,7 @@ final class Agent {
          .append("{\"action\":\"back\"}  {\"action\":\"home\"}  {\"action\":\"wait\"}\n")
          .append("{\"action\":\"ask\",\"say\":\"Which date?\"}  - ask the user for missing information\n")
          .append("{\"action\":\"done\",\"say\":\"Your message is sent.\"}  - task finished or impossible\n")
+         .append("If the user asked a question about what is on the screen, read the screen elements and answer with done (put the answer in say).\n")
          .append("Rules: take the shortest path; use only ids from the current screen; if the task is already done, reply done; ")
          .append("do not repeat an action that did not change the screen; keep \"say\" short, friendly and spoken.\n");
         JSONObject body = new JSONObject()

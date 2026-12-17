@@ -17,6 +17,7 @@ public final class Parser {
         TAP, SCROLL, TYPE, BACK, HOME, RECENTS, NOTIFICATIONS, QUICK_SETTINGS, SCREENSHOT, LOCK, READ_SCREEN,
         MUSIC, MEDIA, CLOCK, BRIGHTNESS, VOLUME_SET, DND, RINGER, SETTINGS_PAGE, CALENDAR,
         WRITE, PDF, DRAFT_EDIT, MY_NAME, UPDATE, CALL_CONTROL, LANGUAGE, READ_MESSAGES, REPLY, RENAME,
+        APP_SEARCH, APP_INSTALL, APP_UNINSTALL, APP_INFO, ROUTE, PHONE_INFO,
         JOKE, HELLO, WHO, HELP, THANKS, ASK
     }
 
@@ -118,6 +119,16 @@ public final class Parser {
         Command whole = parse(raw);
         if ((whole.type == Type.WHATSAPP || whole.type == Type.SMS) && whole.text != null)
             return new java.util.ArrayList<>(java.util.Collections.singletonList(whole));
+        // "open <app> and <anything>": open the app first, then do the rest inside it.
+        Matcher oa = Pattern.compile("^(?:(?:hey|hi|ok|okay) )?(?:" + names + "\\s+)?(?:please )?(?:open|launch|start|go to)(?: the| my)? ([a-z0-9 ]+?)(?: app| application)?(?:,)? (?:and then|and|then) (.+)$", Pattern.CASE_INSENSITIVE).matcher(raw == null ? "" : raw.trim());
+        if (oa.find() && !OPEN_APP_ONLY.matcher(clean("open " + oa.group(1))).matches()) {
+            java.util.List<Command> two = new java.util.ArrayList<>();
+            String app = oa.group(1).toLowerCase(java.util.Locale.ROOT).trim();
+            two.add(Command.of(Type.OPEN_APP, app));
+            for (Command k : parseAll(oa.group(2))) // anything Tony has no rule for is done inside that app by the screen agent
+                two.add(k.type == Type.ASK ? new Command(Type.ASK, k.target, "inapp:" + app, -1, -1) : k);
+            return two;
+        }
         java.util.List<String> parts = new java.util.ArrayList<>();
         String rest = raw == null ? "" : raw.trim();
         while (true) {
@@ -160,16 +171,35 @@ public final class Parser {
                     continue;
                 }
             }
+            // "turn on the flashlight and then turn it off": "it" is the thing named just before.
+            Matcher it = Pattern.compile("^(?:please )?(turn|switch|put) (?:it|that|them|this) (on|off|back on)(?: again)?$").matcher(clean(p));
+            if (it.find() && !out.isEmpty()) {
+                String noun = nounOf(out.get(out.size() - 1).type);
+                if (noun != null) { out.add(parse(it.group(1) + " " + it.group(2) + " " + noun)); continue; }
+            }
             if (!clean(p).isEmpty() || parts.size() == 1) out.add(parse(p));
         }
         if (out.isEmpty()) out.add(parse(raw));
         return out;
     }
 
+    private static String nounOf(Type t) {
+        switch (t) {
+            case FLASH_ON: case FLASH_OFF: return "the flashlight";
+            case WIFI: return "wifi";
+            case BLUETOOTH: return "bluetooth";
+            case DND: return "do not disturb";
+            default: return null;
+        }
+    }
+
     public static Command parse(String raw) {
         String s = clean(raw);
         Matcher x;
         if (s.isEmpty()) return Command.of(Type.HELLO);
+
+        if ((x = m("^(?:open |show )?(.+?) (?:app info|app details|app settings|app storage|app permissions)$", s)) != null)
+            return Command.of(Type.APP_INFO, x.group(1)); // before the WhatsApp rules: "whatsapp app info"
 
         // ---- "your name is buddy": the assistant's own name ----
         if ((x = m("^(?:your name is|your new name is|i will call you|i'll call you|call yourself|change your name to|from now on your name is|rename yourself to|be called) ([a-z]+)$", s)) != null)
@@ -281,6 +311,36 @@ public final class Parser {
             return new Command(Type.CALL, who, simName, speaker ? 1 : -1, -1);
         }
 
+        // ---- routes in Google Maps: "set navigation from saloora to nizamabad", "add a stop at armoor" ----
+        {
+            String modes = "car|bike|motorbike|scooter|two wheeler|walk|walking|foot|bus|train|transit|metro|cycle|bicycle";
+            Matcher r = Pattern.compile("^(?:set |start |begin |show |get |give me |find |open |plan )?(?:the |a |me |my )?(?:navigation|directions|route|way|path|drive|ride|trip)(?: from (.+?))? to (.+?)(?: via (.+?))?(?: (?:by|on|in) (?:a |the )?(" + modes + "))?$").matcher(s);
+            boolean found = r.find();
+            if (!found) {
+                r = Pattern.compile("^(?:navigate|drive|go|take me|travel) from (.+?) to (.+?)(?: via (.+?))?(?: (?:by|on|in) (?:a |the )?(" + modes + "))?$").matcher(s);
+                found = r.find();
+            }
+            if (found) return new Command(Type.ROUTE, r.group(2), "from=" + (r.group(1) == null ? "" : r.group(1)) + ";via=" + (r.group(3) == null ? "" : r.group(3).replaceAll(" and ", "|")) + ";mode=" + (r.group(4) == null ? "" : r.group(4)), 0, -1);
+            if ((x = m("^(?:add|put|include)(?: a| another| one more)? stop(?: at| in| on)? (.+)$", s)) != null
+                    || (x = m("^add (.+?) as (?:a |another )?stop$", s)) != null
+                    || (x = m("^(?:go|stop|pass) (?:via|through) (.+)$", s)) != null)
+                return new Command(Type.ROUTE, x.group(1), null, 1, -1);
+            if ((x = m("^(?:remove|delete|skip|cancel)(?: the)? stop(?: at| in)? (.+)$", s)) != null) return new Command(Type.ROUTE, x.group(1), null, 2, -1);
+            if ((x = m("^(?:change|update|make)(?: the| my)? destination(?: to| as)? (.+)$", s)) != null) return new Command(Type.ROUTE, x.group(1), null, 3, -1);
+            if ((x = m("^(?:change|set|update|make)(?: the| my)? (?:starting point|start point|start|origin|source|from)(?: to| as)? (.+)$", s)) != null) return new Command(Type.ROUTE, x.group(1), null, 4, -1);
+            if ((x = m("^avoid(?: the)? (tolls?|highways?|ferries|ferry)$", s)) != null) return new Command(Type.ROUTE, "avoid " + x.group(1), null, 5, -1);
+            if ((x = m("^(?:go |travel |i will go |change to |switch to )?(?:by |on |in )(?:a |the )?(" + modes + ")(?: instead)?$|^(walking|cycling)(?: instead)?$", s)) != null)
+                return new Command(Type.ROUTE, "mode " + (x.group(1) != null ? x.group(1) : x.group(2)), null, 5, -1);
+            if (has(s, "^(?:edit|show|change|list|read)(?: the| my)? stops$")) return new Command(Type.ROUTE, null, null, 7, -1);
+            if (has(s, "^(?:start|begin)(?: the)? (?:navigation|navigating|route|trip|driving|journey)$|^(?:let'?s go|start)$")) return new Command(Type.ROUTE, null, null, 6, -1);
+        }
+
+        // ---- facts about this phone, answered exactly ----
+        if (has(s, "\\b(?:android|software|miui|hyper ?os) version\\b|\\bwhich android\\b")) return Command.of(Type.PHONE_INFO, "android");
+        if (has(s, "\\b(?:storage|space|memory)\\b") && has(s, "\\b(?:free|left|available|how much|remaining|full)\\b")) return Command.of(Type.PHONE_INFO, "storage");
+        if (has(s, "^(?:what|which) (?:phone|mobile|model|device) (?:is this|do i have|am i using)|\\bmy phone model\\b|\\bphone model\\b")) return Command.of(Type.PHONE_INFO, "model");
+        if (has(s, "^(?:open |show )?(?:the )?about (?:phone|device)(?: settings)?$|\\bphone details\\b")) return Command.of(Type.SETTINGS_PAGE, "about phone");
+
         // ---- daily basics ----
         if (has(s, "^(?:stop|end|cancel|exit|close|quit)(?: the)? (?:navigation|directions|route|maps navigation)$"))
             return Command.of(Type.TAP, "stop navigation");
@@ -340,9 +400,32 @@ public final class Parser {
         if (has(s, "\\btimer\\b")) {
             return new Command(Type.TIMER, null, null, duration(s), -1);
         }
+        if (has(s, "\\balarms?\\b") && has(s, "\\b(?:off|cancel|delete|remove|disable|stop|dismiss|clear|kill)\\b")) {
+            // "turn off the 6 am alarm", "delete all alarms", "cancel my alarm"
+            int[] t = time(s);
+            String which = has(s, "\\ball\\b") ? "all" : t[0] >= 0 ? t[0] + ":" + t[1] : null;
+            return new Command(Type.CLOCK, which, null, 0, -1);
+        }
+        if (has(s, "\\balarms?\\b") && has(s, "\\b(?:turn on|switch on|enable|activate|put on|turn back on|switch back on)\\b|\\balarms? (?:back )?on$|^turn (?:the |my )?.*alarms? (?:back )?on\\b")) {
+            // "turn on the 6 am alarm", "enable all alarms": switch saved alarms back on (no duplicates)
+            int[] t = time(s);
+            String which = has(s, "\\ball\\b") ? "all" : t[0] >= 0 ? t[0] + ":" + t[1] : null;
+            return new Command(Type.CLOCK, which, null, 3, -1);
+        }
         if (has(s, "\\balarm\\b") || s.startsWith("wake me")) {
             int[] t = time(s);
-            return new Command(Type.ALARM, null, null, t[0], t[1]);
+            // repeating: "every day", "on weekdays", "every monday and friday"; label: "called gym", "for gym"
+            String days = "";
+            if (has(s, "\\b(?:every ?day|daily|all days)\\b")) days = "1234567";
+            else if (has(s, "\\bweekdays?\\b|monday to friday")) days = "23456";
+            else if (has(s, "\\bweekends?\\b")) days = "17";
+            else {
+                String[] dn = {"sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"};
+                if (has(s, "\\b(?:every|on)\\b")) for (int i = 0; i < 7; i++) if (has(s, "\\b" + dn[i] + "s?\\b")) days += (i + 1);
+            }
+            Matcher lb = Pattern.compile("\\b(?:called|named|labelled|labeled|label|for) ([a-z][a-z ]{1,30}?)(?: at| every| on| daily|$)").matcher(s);
+            String label = lb.find() && time(lb.group(1))[0] < 0 && !lb.group(1).matches("\\d.*|tomorrow|today|morning|evening|night|the morning|the evening") ? lb.group(1) : null;
+            return new Command(Type.ALARM, days.isEmpty() ? null : days, label, t[0], t[1]);
         }
 
         // ---- phone controls ----
@@ -375,7 +458,7 @@ public final class Parser {
         if ((x = m("^(?:scroll|swipe|go|move)(?: the page| the screen| it)? (up|down|left|right)(?: please)?$", s)) != null)
             return Command.of(Type.SCROLL, x.group(1));
         if (has(s, "^scroll$|^next page$")) return Command.of(Type.SCROLL, "down");
-        if (has(s, "^send(?: it| the message| this| now)?$")) return Command.of(Type.TAP, "send");
+        if (has(s, "^(?:send|press send|tap send|hit send|click send)(?: it| the message| message| this| that| now| it now| the text| the mail| the email)?(?: please)?$")) return Command.of(Type.TAP, "send");
         if ((x = m("^(?:tap|click|press|touch|hit|select|choose|pick)(?: on)?(?: the)? (.+?)(?: button| option| icon| tab)?$", s)) != null)
             return Command.of(Type.TAP, x.group(1)
                     .replaceAll("\\s+(?:in|on|at|from) (?:the )?(?:current|this|that)? ?(?:page|screen|window|app)$", "")
@@ -434,6 +517,21 @@ public final class Parser {
         if (has(s, "^(?:resume|continue|unpause|play)(?: the)?(?: music| song| songs| playback| it)?$|^play (?:some )?music$")) return new Command(Type.MEDIA, null, null, 1, -1);
         if (has(s, "^(?:next|skip)(?: the)?(?: song| track| music| video)?$|^play (?:the )?next(?: song| track)?$")) return new Command(Type.MEDIA, null, null, 2, -1);
         if (has(s, "^(?:previous|last|go back to the previous|play (?:the )?previous)(?: song| track)$|^previous$")) return new Command(Type.MEDIA, null, null, 3, -1);
+
+        // ---- app management: "install instagram", "uninstall candy crush", "whatsapp app info" ----
+        if ((x = m("^(?:install|download)(?: the)? (.+?)(?: app| application)?(?: from (?:the )?play ?store)?$", s)) != null && !has(s, "\\b(?:pdf|photo|video|file|song|movie)s?\\b"))
+            return Command.of(Type.APP_INSTALL, x.group(1));
+        if ((x = m("^uninstall(?: the)? (.+?)(?: app| application)?$", s)) != null
+                || (x = m("^(?:remove|delete)(?: the)? (.+?) (?:app|application)$", s)) != null)
+            return Command.of(Type.APP_UNINSTALL, x.group(1));
+        if ((x = m("^(?:open |show )?(?:the )?(?:app info|info|details|storage|permissions|notifications settings)(?: of| for)? (.+?)(?: app)?$", s)) != null
+                || (x = m("^(?:open |show )?(.+?) (?:app info|app details|app settings|storage|permissions)$", s)) != null
+                || (x = m("^(?:clear(?: the)? cache|clear(?: the)? data|force stop|stop)(?: of| for)? (.+?)(?: app)?$", s)) != null && !has(s, "^stop(?: the)? (?:music|song|video|alarm|timer|navigation|call)"))
+            return Command.of(Type.APP_INFO, x.group(1));
+
+        // ---- search inside an app: "search shoes in flipkart", "find biryani on swiggy" ----
+        if ((x = m("^(?:search|find|look for|look up|show me|browse)(?: for)? (.+?) (?:on|in|using|at) (?!google$|the web$|internet$|online$|youtube$)([a-z][a-z0-9 ]{1,25}?)(?: app)?$", s)) != null)
+            return new Command(Type.APP_SEARCH, x.group(2), x.group(1), -1, -1);
 
         // ---- youtube / search / open ----
         if ((x = m("^(?:play|search|find|watch)(?: for)? (.+?) (?:on|in) youtube$", s)) != null
@@ -505,7 +603,7 @@ public final class Parser {
     static String calc(String raw) {
         String s = stripWake(raw).toLowerCase(java.util.Locale.ROOT).trim()
                 .replace("what's", "what is").replaceAll("[?=]", " ").replace(",", "")
-                .replaceFirst("^(?:what is|whats|calculate|compute|how much is|tell me|solve)\\s+", "")
+                .replaceFirst("^(?:what is|whats|calculate|compute|how much is|tell me|solve|work out|figure out|find)\\s+", "")
                 .replaceAll("\\s+", " ").trim();
         s = digits(s);
         Matcher root = Pattern.compile("^(?:the )?(?:square root|root) of (\\d+(?:\\.\\d+)?)$").matcher(s);

@@ -121,6 +121,11 @@ final class Runner {
         String reply;
         try { reply = actions.run(c); } catch (Exception e) { reply = "Sorry, that didn't work."; }
 
+        if (reply == null && c.type == Parser.Type.ASK && c.text != null && c.text.startsWith("inapp:") && Agent.ready(ctx)) {
+            // "open <app> and <task>": the screen agent does the task inside that app (questions too: the answer is on its screen).
+            Agent.start(ctx, actions, worker, "In the " + c.text.substring(6) + " app, which is open on the screen now: " + c.target, agentUi(ui));
+            return;
+        }
         if (reply == null && c.type == Parser.Type.ASK && !"understood".equals(c.text) && !Parser.isQuestion(c.target)
                 && new Prefs(ctx).hasAi()) {
             // Tony's rules didn't get it: one AI call turns it into Tony commands, a screen task, or a chat reply.

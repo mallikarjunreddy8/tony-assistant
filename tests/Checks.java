@@ -211,6 +211,54 @@ public class Checks {
         p("Buddy call Amma", "CALL|amma|null|-1|-1");
         Parser.setNames("Tony");
         p("Tony call Amma", "CALL|amma|null|-1|-1");
+        // installed apps
+        p("search shoes in Flipkart", "APP_SEARCH|flipkart|shoes|-1|-1");
+        p("find biryani on Swiggy", "APP_SEARCH|swiggy|biryani|-1|-1");
+        p("look for jeans on myntra app", "APP_SEARCH|myntra|jeans|-1|-1");
+        p("install Instagram", "APP_INSTALL|instagram|null|-1|-1");
+        p("download Snapchat from play store", "APP_INSTALL|snapchat|null|-1|-1");
+        p("uninstall Candy Crush", "APP_UNINSTALL|candy crush|null|-1|-1");
+        p("delete the Truecaller app", "APP_UNINSTALL|truecaller|null|-1|-1");
+        p("WhatsApp app info", "APP_INFO|whatsapp|null|-1|-1");
+        p("clear cache of Chrome", "APP_INFO|chrome|null|-1|-1");
+        p("search cricket score", "SEARCH|cricket score|null|-1|-1");
+        p("search Believer on YouTube", "YOUTUBE|believer|null|-1|-1");
+        p("stop the music", "MEDIA|null|null|0|-1");
+        // Maps routes
+        p("set navigation from Saloora to Nizamabad", "ROUTE|nizamabad|from=saloora;via=;mode=|0|-1");
+        p("directions from Hyderabad to Warangal via Jangaon by bike", "ROUTE|warangal|from=hyderabad;via=jangaon;mode=bike|0|-1");
+        p("navigate from Bodhan to Nizamabad", "ROUTE|nizamabad|from=bodhan;via=;mode=|0|-1");
+        p("add a stop at Armoor", "ROUTE|armoor|null|1|-1");
+        p("add Kamareddy as a stop", "ROUTE|kamareddy|null|1|-1");
+        p("remove the stop Armoor", "ROUTE|armoor|null|2|-1");
+        p("change destination to Hyderabad", "ROUTE|hyderabad|null|3|-1");
+        p("avoid tolls", "ROUTE|avoid tolls|null|5|-1");
+        p("by bus", "ROUTE|mode bus|null|5|-1");
+        p("edit stops", "ROUTE|null|null|7|-1");
+        p("start navigation", "ROUTE|null|null|6|-1");
+        p("navigate to Charminar", "NAVIGATE|charminar|null|0|-1");
+        // alarms on / off / repeating
+        p("turn off the 6 am alarm", "CLOCK|6:0|null|0|-1");
+        p("delete all alarms", "CLOCK|all|null|0|-1");
+        p("turn on the 6 am alarm", "CLOCK|6:0|null|3|-1");
+        p("enable all alarms", "CLOCK|all|null|3|-1");
+        p("turn the 7:30 alarm back on", "CLOCK|7:30|null|3|-1");
+        p("set an alarm for 6 am", "ALARM|null|null|6|0");
+        p("cancel my alarm", "CLOCK|null|null|0|-1");
+        p("set an alarm for 6 am every day", "ALARM|1234567|null|6|0");
+        p("set alarm at 7 am on weekdays", "ALARM|23456|null|7|0");
+        p("set an alarm for 9 pm every monday and friday", "ALARM|26|null|21|0");
+        p("set an alarm called gym at 5 am", "ALARM|null|gym|5|0");
+        // phone facts
+        p("what is my android version", "PHONE_INFO|android|null|-1|-1");
+        p("find the Android version", "PHONE_INFO|android|null|-1|-1");
+        p("how much storage is left", "PHONE_INFO|storage|null|-1|-1");
+        p("which phone is this", "PHONE_INFO|model|null|-1|-1");
+        p("open about phone", "SETTINGS_PAGE|about phone|null|-1|-1");
+        all("open the Calculator app and work out 25 plus 17", "[OPEN_APP|calculator|null|-1|-1, CALC|25 plus 17 is 42.|null|-1|-1]");
+        all("open Swiggy and order biryani", "[OPEN_APP|swiggy|null|-1|-1, ASK|order biryani|inapp:swiggy|-1|-1]");
+        all("turn on the flashlight and then turn it off", "[FLASH_ON|null|null|-1|-1, FLASH_OFF|null|null|-1|-1]");
+        all("turn off wifi and turn it back on", "[WIFI|null|null|-1|-1, WIFI|null|null|-1|-1]");
         // music
         all("open Spotify and play music", "[MUSIC||spotify|-1|-1]");
         all("open spotify and play arijit singh songs", "[MUSIC|arijit singh songs|spotify|-1|-1]");

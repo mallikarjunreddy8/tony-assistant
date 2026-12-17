@@ -115,6 +115,12 @@ final class Actions {
                 new Prefs(a).setLanguage(code.equals("en") ? "en-IN" : code + "-IN");
                 return code.equals("en") ? "Okay, let's talk in English." : "Okay, I'll listen and reply in " + capital(c.target) + ". Say speak in English to switch back.";
             }
+            case ROUTE: return route(c);
+            case PHONE_INFO: return phoneInfo(c.target);
+            case APP_SEARCH: return appSearch(c.target, c.text);
+            case APP_INSTALL: return appInstall(c.target);
+            case APP_UNINSTALL: return appUninstall(c.target);
+            case APP_INFO: return appInfo(c.target);
             case RENAME: {
                 String n = capital(c.target);
                 new Prefs(a).setAssistantName(n);
@@ -143,7 +149,7 @@ final class Actions {
             case CALC: return c.target;
             case MUSIC: return music(c.target, c.text);
             case MEDIA: return media(c.a);
-            case CLOCK: return clock(c.a);
+            case CLOCK: return clock(c.a, c.target);
             case BRIGHTNESS: return brightness(c.a);
             case VOLUME_SET: return volumeTo(c.a);
             case DND: return dnd(c.a == 1);
@@ -175,7 +181,7 @@ final class Actions {
             case VOLUME_UP: return volume(AudioManager.ADJUST_RAISE, "Volume up.");
             case VOLUME_DOWN: return volume(AudioManager.ADJUST_LOWER, "Volume down.");
             case MUTE: return volume(AudioManager.ADJUST_MUTE, "Muted.");
-            case ALARM: return alarm(c.a, c.b, c.text);
+            case ALARM: return alarm(c.a, c.b, c.text, c.target);
             case TIMER: return timer(c.a, c.text);
             case WIFI: return settings(Build.VERSION.SDK_INT >= 29 ? Settings.Panel.ACTION_WIFI : Settings.ACTION_WIFI_SETTINGS,
                     "Here are your Wi-Fi controls.");
@@ -738,15 +744,261 @@ final class Actions {
         return "Reply to " + target.sender + (target.app.isEmpty() ? "" : " on " + target.app) + ": " + text + ". Send it?";
     }
 
+    // ---------------- Google Maps routes (remembered, so stops can be added later) ----------------
+
+    private String rOrigin = "", rDest = "", rMode = "driving", rAvoid = "";
+    private final List<String> rStops = new ArrayList<>();
+
+    private String route(Parser.Command c) {
+        switch (c.a) {
+            case 0: { // new route
+                rDest = c.target; rOrigin = ""; rStops.clear(); rMode = "driving"; rAvoid = "";
+                for (String part : c.text.split(";")) {
+                    String[] kv = part.split("=", 2);
+                    if (kv.length < 2 || kv[1].isEmpty()) continue;
+                    if (kv[0].equals("from")) rOrigin = kv[1];
+                    if (kv[0].equals("via")) for (String v : kv[1].split("\\|")) if (!v.trim().isEmpty()) rStops.add(v.trim());
+                    if (kv[0].equals("mode")) rMode = mode(kv[1]);
+                }
+                return showRoute(false, "");
+            }
+            case 1: if (rDest.isEmpty()) return noRoute(); rStops.add(c.target); return showRoute(false, "Added a stop at " + title(c.target) + ". ");
+            case 2: {
+                if (rDest.isEmpty()) return noRoute();
+                List<String> left = new ArrayList<>();
+                for (String st : rStops) if (Match.score(c.target, st) < 60) left.add(st);
+                if (left.size() == rStops.size()) return "There is no stop called " + c.target + ". Your stops: " + (rStops.isEmpty() ? "none" : String.join(", ", rStops)) + ".";
+                rStops.clear(); rStops.addAll(left);
+                return showRoute(false, "Removed the stop " + c.target + ". ");
+            }
+            case 3: if (rDest.isEmpty() && rOrigin.isEmpty()) return navigate(c.target, false); rDest = c.target; return showRoute(false, "New destination " + title(c.target) + ". ");
+            case 4: if (rDest.isEmpty()) return noRoute(); rOrigin = c.target; return showRoute(false, "Starting from " + title(c.target) + ". ");
+            case 5: {
+                if (rDest.isEmpty()) return noRoute();
+                if (c.target.startsWith("avoid ")) { String av = c.target.substring(6).replaceAll("s$|y$", ""); rAvoid = av.startsWith("toll") ? "tolls" : av.startsWith("highway") ? "highways" : "ferries"; return showRoute(false, "Avoiding " + rAvoid + ". "); }
+                rMode = mode(c.target.substring(5)); return showRoute(false, "");
+            }
+            case 6: if (rDest.isEmpty()) return noRoute(); return showRoute(true, "");
+            default: {
+                if (rDest.isEmpty()) return noRoute();
+                pending = said -> {
+                    Parser.Command k = Parser.parse(said);
+                    if (k.type == Parser.Type.ROUTE) return route(k);
+                    return "Okay.";
+                };
+                return "Your route: " + (rOrigin.isEmpty() ? "from here" : "from " + rOrigin) + (rStops.isEmpty() ? ", no stops" : ", stops at " + String.join(", ", rStops))
+                        + ", to " + rDest + ". Say add a stop at, remove the stop, or change destination to.";
+            }
+        }
+    }
+
+    /** "saloora road" -> "Saloora Road". */
+    private static String title(String s) {
+        StringBuilder b = new StringBuilder();
+        for (String w : s.split(" ")) if (!w.isEmpty()) b.append(Character.toUpperCase(w.charAt(0))).append(w.substring(1)).append(' ');
+        return b.toString().trim();
+    }
+
+    private static String mode(String m) {
+        m = m.trim();
+        if (m.matches("bike|motorbike|scooter|two wheeler")) return "two-wheeler";
+        if (m.matches("walk|walking|foot")) return "walking";
+        if (m.matches("bus|train|transit|metro")) return "transit";
+        if (m.matches("cycle|cycling|bicycle")) return "bicycling";
+        return "driving";
+    }
+
+    private String noRoute() { return "There is no route yet. Say, for example: set navigation from Saloora to Nizamabad."; }
+
+    /** Opens Google Maps with the whole route (origin, stops, destination, mode, avoid). */
+    private String showRoute(boolean startNow, String prefix) {
+        StringBuilder u = new StringBuilder("https://www.google.com/maps/dir/?api=1");
+        if (!rOrigin.isEmpty()) u.append("&origin=").append(Uri.encode(rOrigin));
+        u.append("&destination=").append(Uri.encode(rDest));
+        if (!rStops.isEmpty()) u.append("&waypoints=").append(Uri.encode(String.join("|", rStops)));
+        u.append("&travelmode=").append(rMode.equals("two-wheeler") ? "driving" : rMode);
+        if (!rAvoid.isEmpty()) u.append("&avoid=").append(rAvoid);
+        if (startNow) u.append("&dir_action=navigate");
+        Intent maps = new Intent(Intent.ACTION_VIEW, Uri.parse(u.toString())).setPackage("com.google.android.apps.maps");
+        if (!start(maps) && !start(new Intent(Intent.ACTION_VIEW, Uri.parse(u.toString())))) return "I couldn't open Google Maps.";
+        if (rMode.equals("two-wheeler")) tapTwoWheelerSoon();
+        List<String> stopNames = new ArrayList<>();
+        for (String st : rStops) stopNames.add(title(st));
+        String desc = (rOrigin.isEmpty() ? "" : " from " + title(rOrigin)) + (rStops.isEmpty() ? "" : " via " + String.join(", ", stopNames)) + " to " + title(rDest);
+        if (startNow) return prefix + "Starting navigation" + desc + ".";
+        return prefix + "Route" + desc + (rMode.equals("driving") ? "" : " by " + rMode.replace("-", " ")) + ". Say add a stop, avoid tolls, or start navigation.";
+    }
+
+    /** Maps links have no two-wheeler mode: press the two-wheeler tab with screen control. */
+    private void tapTwoWheelerSoon() {
+        ScreenService s = ScreenService.get();
+        if (s != null) MAIN.postDelayed(() -> s.tapExact("com.google.android.apps.maps", "Two-wheeler mode", "Two-wheeler", "Motorcycle mode", "Two wheeler"), 3500);
+    }
+
+    private String phoneInfo(String what) {
+        if (what.equals("android")) return "This phone runs Android " + Build.VERSION.RELEASE + ".";
+        if (what.equals("model")) return "This is a " + Build.MANUFACTURER.substring(0, 1).toUpperCase(Locale.ROOT) + Build.MANUFACTURER.substring(1) + " " + Build.MODEL + ", Android " + Build.VERSION.RELEASE + ".";
+        android.os.StatFs st = new android.os.StatFs(android.os.Environment.getDataDirectory().getPath());
+        long free = st.getAvailableBytes(), total = st.getTotalBytes();
+        return String.format(Locale.ROOT, "%.1f GB free of %.0f GB.", free / 1e9, total / 1e9);
+    }
+
+    // ---------------- installed apps ----------------
+
+    /** "search shoes in Flipkart": the app's own search link, else open it and let the agent search. */
+    private String appSearch(String appName, String words) {
+        Apps.App app = Apps.find(a, appName);
+        if (app == null) // "find hotels in goa": not an app, so a normal web search
+            return web("https://www.google.com/search?q=" + Uri.encode(words + " in " + appName), "Searching for " + words + " in " + appName + ".");
+        Intent i = Apps.searchIntent(app, words);
+        if (i != null && start(i)) return "Searching " + app.label + " for " + words + ".";
+        Intent open = a.getPackageManager().getLaunchIntentForPackage(app.pkg);
+        if (open == null || !start(open)) return "I couldn't open " + app.label + ".";
+        if (Agent.ready(a)) {
+            // Let the screen agent use the app's own search box.
+            final String task = "In the " + app.label + " app (already open), search for: " + words;
+            MAIN.postDelayed(() -> Agent.start(a, this, java.util.concurrent.Executors.newSingleThreadExecutor(), task, new Agent.Ui() {
+                @Override public void progress(String t) { android.util.Log.i("Tony", "app search: " + t); }
+                @Override public void done(String say, boolean expectsAnswer) { Voice.say(a, say, null); }
+            }), 2500);
+            return "Opening " + app.label + " to search for " + words + ".";
+        }
+        return "Opened " + app.label + ". Tap its search box and type " + words + ".";
+    }
+
+    private String appInstall(String name) {
+        Apps.App app = Apps.find(a, name);
+        if (app != null) return "You already have " + app.label + ". Say open " + app.label + ".";
+        Intent store = new Intent(Intent.ACTION_VIEW, Uri.parse("market://search?q=" + Uri.encode(name) + "&c=apps"));
+        if (!start(store)) return web("https://play.google.com/store/search?q=" + Uri.encode(name) + "&c=apps", "Here is " + name + " on the Play Store.");
+        return "Here is " + name + " on the Play Store. Tap Install.";
+    }
+
+    private String appUninstall(String name) {
+        Apps.App app = Apps.find(a, name);
+        if (app == null) return "I couldn't find an app called " + name + ".";
+        // Android asks the user to confirm; Tony never removes apps by itself.
+        if (start(new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + app.pkg)))) return "Android will ask you to confirm uninstalling " + app.label + ".";
+        start(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + app.pkg)));
+        return "Here is " + app.label + ". Tap Uninstall.";
+    }
+
+    private String appInfo(String name) {
+        Apps.App app = Apps.find(a, name);
+        if (app == null) return "I couldn't find an app called " + name + ".";
+        start(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + app.pkg)));
+        return "Here is " + app.label + ". Storage, permissions, notifications, force stop and clear cache are on this page.";
+    }
+
     // ---------------- daily basics ----------------
 
-    private String clock(int what) {
-        if (what == 2 && Build.VERSION.SDK_INT < 28) return settings(AlarmClock.ACTION_SHOW_TIMERS, "Here are your timers.");
-        String action = what == 0 ? AlarmClock.ACTION_DISMISS_ALARM : what == 1 ? AlarmClock.ACTION_SNOOZE_ALARM : AlarmClock.ACTION_DISMISS_TIMER;
+    /** 0 turn off alarm(s) ("all", "H:M" or next), 1 snooze, 2 cancel timer. */
+    private String clock(int what, String which) {
+        if (what == 2) {
+            if (start(new Intent(AlarmClock.ACTION_DISMISS_TIMER))) return "Timer cancelled.";
+            // Xiaomi Clock has no "cancel timer" request: open the timers and press Stop / Reset.
+            start(new Intent(AlarmClock.ACTION_SHOW_TIMERS));
+            ScreenService s = ScreenService.get();
+            if (s == null) return "Here are your timers. Tap stop or reset.";
+            launched = true;
+            MAIN.postDelayed(() -> {
+                String hit = s.tapExact("com.android.deskclock", "Cancel timer", "Stop timer", "Stop", "Reset", "Cancel", "Delete");
+                if (hit == null) hit = s.tapExact(null, "Cancel timer", "Stop timer", "Delete timer", "Stop", "Reset", "Cancel", "Delete");
+                android.util.Log.i("Tony", "timer stop: " + hit + (hit == null ? " | " + s.idsOnScreen() : ""));
+                if (hit == null) Voice.say(a, "Please tap stop.", null);
+            }, 1800);
+            return "Stopping the timer.";
+        }
+        ScreenService sc = ScreenService.get();
+        if (what == 3) { // switch saved alarm(s) back on
+            int h = -1, m = -1;
+            if (which != null && which.contains(":")) { h = Integer.parseInt(which.split(":")[0]); m = Integer.parseInt(which.split(":")[1]); }
+            else if (!"all".equals(which)) { start(new Intent(AlarmClock.ACTION_SHOW_ALARMS)); launched = true; return "Which alarm? Say for example: turn on the 6 AM alarm."; }
+            if (sc == null) {
+                if (h < 0) { start(new Intent(AlarmClock.ACTION_SHOW_ALARMS)); launched = true; return "Here are your alarms. Turn on screen control so I can switch them for you."; }
+                return alarm(h, m, null, null);
+            }
+            final int fh = h, fm = m;
+            final String name = h < 0 ? "All alarms" : "The " + (h % 12 == 0 ? 12 : h % 12) + ":" + String.format(Locale.ROOT, "%02d", m) + (h < 12 ? " AM" : " PM") + " alarm";
+            if (!start(new Intent(AlarmClock.ACTION_SHOW_ALARMS))) return "I couldn't reach the clock app.";
+            launched = true;
+            MAIN.postDelayed(new Runnable() {
+                int tries, done;
+                @Override public void run() {
+                    int n = sc.setAlarmSwitches(fh, fm, true);
+                    if (done > 0 && n <= 0) return;
+                    if (n < 0 && tries++ < 4) { sc.scroll("down"); MAIN.postDelayed(this, 900); return; }
+                    if (n < 0 && fh >= 0) { Voice.say(a, alarm(fh, fm, null, null), null); return; } // no such alarm yet: make one
+                    if (n < 0) { Voice.say(a, "I couldn't find any alarms.", null); return; }
+                    if (n > 0 && done++ < 20 && fh < 0) MAIN.postDelayed(this, 1200); // "all": one by one
+                    android.util.Log.i("Tony", "alarm on " + fh + ":" + fm + " -> " + n);
+                }
+            }, 1500);
+            return name + (fh < 0 ? " are" : " is") + " on.";
+        }
+        if (what == 0 && sc != null && !alarmRinging()) {
+            // Most clock apps only "dismiss" a ringing alarm; to switch a saved alarm off, flip its switch on the alarm list.
+            int h = -1, m = -1;
+            if (which != null && which.contains(":")) { h = Integer.parseInt(which.split(":")[0]); m = Integer.parseInt(which.split(":")[1]); }
+            else if (!"all".equals(which)) {
+                android.app.AlarmManager am = (android.app.AlarmManager) a.getSystemService(Context.ALARM_SERVICE);
+                android.app.AlarmManager.AlarmClockInfo next = am == null ? null : am.getNextAlarmClock();
+                if (next == null) return "You have no alarm switched on.";
+                java.util.Calendar c = java.util.Calendar.getInstance();
+                c.setTimeInMillis(next.getTriggerTime());
+                h = c.get(java.util.Calendar.HOUR_OF_DAY);
+                m = c.get(java.util.Calendar.MINUTE);
+            }
+            final int fh = h, fm = m;
+            final String name = h < 0 ? "All alarms" : "The " + (h % 12 == 0 ? 12 : h % 12) + ":" + String.format(Locale.ROOT, "%02d", m) + (h < 12 ? " AM" : " PM") + " alarm";
+            if (!start(new Intent(AlarmClock.ACTION_SHOW_ALARMS))) return "I couldn't reach the clock app.";
+            launched = true;
+            MAIN.postDelayed(new Runnable() {
+                int tries, changedSoFar;
+                @Override public void run() {
+                    int n = sc.setAlarmSwitches(fh, fm, false);
+                    if (changedSoFar > 0 && n <= 0) return; // all matching alarms are off now
+                    if (n < 0 && tries++ < 4) { sc.scroll("down"); MAIN.postDelayed(this, 900); return; } // it may be further down the list
+                    if (n < 0) Voice.say(a, "I couldn't find that alarm in the list.", null);
+                    else if (n == 0) Voice.say(a, (fh < 0 ? "All alarms were" : name + " was") + " already off.", null);
+                    android.util.Log.i("Tony", "alarm off " + fh + ":" + fm + " -> " + n);
+                    if (n > 0) {
+                        // Repeating alarms: some clocks ask "turn off once / turn off this repeating alarm". Then do the next matching alarm.
+                        MAIN.postDelayed(() -> sc.tapExact(null, "Turn off this repeating alarm", "Turn off repeating alarm"), 800);
+                        if (changedSoFar++ < 20) { tries = 99; MAIN.postDelayed(this, 1800); }
+                    }
+                }
+            }, 1500);
+            return name + (fh < 0 ? " are" : " is") + " turned off.";
+        }
+        String action = what == 0 ? AlarmClock.ACTION_DISMISS_ALARM : AlarmClock.ACTION_SNOOZE_ALARM;
         Intent i = new Intent(action);
-        if (what == 0) i.putExtra(AlarmClock.EXTRA_ALARM_SEARCH_MODE, AlarmClock.ALARM_SEARCH_MODE_NEXT);
+        String said = "Alarm turned off.";
+        if (what == 0) {
+            if ("all".equals(which)) {
+                i.putExtra(AlarmClock.EXTRA_ALARM_SEARCH_MODE, AlarmClock.ALARM_SEARCH_MODE_ALL);
+                said = "All alarms turned off.";
+            } else if (which != null && which.contains(":")) {
+                int h = Integer.parseInt(which.split(":")[0]), m = Integer.parseInt(which.split(":")[1]);
+                i.putExtra(AlarmClock.EXTRA_ALARM_SEARCH_MODE, AlarmClock.ALARM_SEARCH_MODE_TIME)
+                        .putExtra(AlarmClock.EXTRA_HOUR, h).putExtra(AlarmClock.EXTRA_MINUTES, m);
+                said = "The " + (h % 12 == 0 ? 12 : h % 12) + ":" + String.format(Locale.ROOT, "%02d", m) + (h < 12 ? " AM" : " PM") + " alarm is turned off.";
+            } else {
+                i.putExtra(AlarmClock.EXTRA_ALARM_SEARCH_MODE, AlarmClock.ALARM_SEARCH_MODE_NEXT);
+                said = "Your next alarm is turned off.";
+            }
+        }
         if (!start(i)) return "I couldn't reach the clock app.";
-        return what == 0 ? "Alarm stopped." : what == 1 ? "Snoozed." : "Timer cancelled.";
+        return what == 0 ? said : "Snoozed.";
+    }
+
+    /** True while an alarm is sounding. */
+    private boolean alarmRinging() {
+        android.media.AudioManager am = (android.media.AudioManager) a.getSystemService(Context.AUDIO_SERVICE);
+        if (am == null) return false;
+        for (android.media.AudioPlaybackConfiguration p : am.getActivePlaybackConfigurations())
+            if (p.getAudioAttributes().getUsage() == android.media.AudioAttributes.USAGE_ALARM) return true;
+        return false;
     }
 
     /** level 0..100, -1 = darker, -2 = brighter. */
@@ -1226,7 +1478,10 @@ final class Actions {
     }
 
     /** Sets an alarm. With a message it is a reminder ("remind me to call Amma at 5 pm"). */
-    private String alarm(int hour, int minute, String message) {
+    private String alarm(int hour, int minute, String message) { return alarm(hour, minute, message, null); }
+
+    /** days = "1234567" style (1 = Sunday) for repeating alarms, or null. */
+    private String alarm(int hour, int minute, String message, String days) {
         if (hour < 0) {
             // No time given: ask for it.
             pending = said -> {
@@ -1244,9 +1499,23 @@ final class Actions {
                 .putExtra(AlarmClock.EXTRA_HOUR, hour).putExtra(AlarmClock.EXTRA_MINUTES, minute)
                 .putExtra(AlarmClock.EXTRA_MESSAGE, message != null ? message : "Tony alarm").putExtra(AlarmClock.EXTRA_SKIP_UI, true)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        if (days != null && !days.isEmpty()) {
+            ArrayList<Integer> list = new ArrayList<>();
+            for (char ch : days.toCharArray()) list.add(ch - '0');
+            i.putExtra(AlarmClock.EXTRA_DAYS, list);
+        }
         if (!start(i)) return "I couldn't find a clock app.";
         String when = (hour % 12 == 0 ? 12 : hour % 12) + ":" + String.format(Locale.ROOT, "%02d", minute) + (hour < 12 ? " AM" : " PM");
-        return message != null ? "Okay, I'll remind you to " + message + " at " + when + "." : "Alarm set for " + when + ".";
+        String repeat = days == null || days.isEmpty() ? "" : days.equals("1234567") ? " every day" : days.equals("23456") ? " on weekdays" : days.equals("17") ? " on weekends" : " every " + dayNames(days);
+        if (days != null && !days.isEmpty() && message != null) return "Alarm " + message + " set for " + when + repeat + ".";
+        return message != null ? "Okay, I'll remind you to " + message + " at " + when + "." : "Alarm set for " + when + repeat + ".";
+    }
+
+    private static String dayNames(String days) {
+        String[] dn = {"", "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"};
+        List<String> out = new ArrayList<>();
+        for (char ch : days.toCharArray()) out.add(dn[ch - '0']);
+        return String.join(" and ", out);
     }
 
     /** Starts a timer. With a message it is a reminder ("remind me in 10 minutes to drink water"). */
