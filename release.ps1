@@ -40,7 +40,11 @@ git push origin HEAD --tags
 if ($LASTEXITCODE) { throw "git push failed" }
 
 # 4. GitHub Release with the APK (token from Git's own credential store, never printed)
-$cred = ("protocol=https`nhost=github.com`n`n" | git credential fill) -join "`n"
+# Pass the request through a file: Windows PowerShell 5 adds a byte-order mark when piping text to git.
+$req = [IO.Path]::GetTempFileName()
+[IO.File]::WriteAllText($req, "protocol=https`nhost=github.com`n`n", (New-Object Text.UTF8Encoding $false))
+$cred = (cmd /c "git credential fill < `"$req`"") -join "`n"
+Remove-Item $req
 $token = $null
 if ($cred -match '(?m)^password=(.+)$') { $token = $Matches[1].Trim() }
 if (-not $token) { throw "No GitHub login found for Git. Run 'git push' once and sign in." }

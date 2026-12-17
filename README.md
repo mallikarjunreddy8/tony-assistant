@@ -55,6 +55,35 @@ Turn on **notification access** for Tony (Setup checklist → "Read messages & a
 "show my photos", "add meeting with Ravi tomorrow at 5 pm", "read my notifications", "set destination to Nagpur", "stop navigation".
 (Brightness asks once for "Modify system settings"; Do Not Disturb and silent mode ask once for "Do Not Disturb access".)
 
+## Alarms and timers
+
+- "set an alarm for 6:30 am", "wake me up at 5 every weekday", "alarm at 7 on Monday and Wednesday", "set an alarm called gym at 6 am every day"
+- "turn off the 6:30 alarm", "turn off all alarms", "cancel my alarm" (the next one), "turn on the 6 am alarm", "enable all alarms"
+- "set a timer for 10 minutes", "cancel the timer", "stop the alarm" / "snooze" while one rings
+
+Turning a saved alarm on or off uses screen control: Tony opens the alarm list and flips that alarm's switch, and answers
+"turn off this repeating alarm" when the clock asks. Without screen control, Tony opens the list for you.
+
+## Google Maps by voice
+
+- "set navigation from Saloora to Nizamabad", "navigate to Hyderabad via Armoor avoiding tolls", "directions to Nagpur by bus"
+- Then change the trip by voice: "add a stop at Armoor", "remove the stop", "change the destination to Karimnagar",
+  "start from Bodhan", "avoid highways", "what are my stops", "start navigation", "stop navigation".
+
+## Any installed app
+
+- "open <app>" for every app on the phone (Tony reads the app list, and fuzzy-matches names).
+- "search shoes on Amazon", "search biryani on Swiggy": opens the app's own search where it has one.
+- "open <app> and <task>" ("open Clock and tell me the world clock cities", "open Swiggy and search for pizza"):
+  Tony opens the app and the screen agent does the rest inside it.
+- "install Instagram" (opens it in Play Store), "uninstall <app>" (Android asks you to confirm), "app info for WhatsApp".
+- "what is my Android version", "how much storage is left", "which phone is this": answered exactly from the phone.
+
+## Updates
+
+Tony checks GitHub Releases every 6 hours and when you open it; a new version installs after one tap.
+Tony ⚙ → "Check for updates" checks right away. Say "check for updates" to Tony to do the same.
+
 ## AI agent mode: any task, in any app
 
 For tasks Tony has no built-in command for ("open Instagram and like the first post", "find the cheapest flight to Delhi on MakeMyTrip"),
@@ -172,7 +201,7 @@ powershell -ExecutionPolicy Bypass -File tests\run-tests.ps1
 
 **Tested on PC**
 - `gradlew assembleDebug` builds `Tony-debug.apk`. Android lint: 0 errors (only warnings such as hard-coded strings).
-- 243 parser checks pass: commands, multi-step sentences, WhatsApp and speaker calls, email, reminders, weather, maps, notes, calculator, translate, music apps, screen control, and goodbye words, misheard "tab"/"t a p" for tap, and close-button words ("wrong mark", "cross", "X").
+- 302 parser checks pass (alarms on/off/repeat/labels, Maps routes and stops, app search/install, "it" in multi-step sentences, phone facts, and more): commands, multi-step sentences, WhatsApp and speaker calls, email, reminders, weather, maps, notes, calculator, translate, music apps, screen control, and goodbye words, misheard "tab"/"t a p" for tap, and close-button words ("wrong mark", "cross", "X").
 
 **Tested on the Redmi Note 14 Pro+ (Android 16)**
 - Tony is set as the default assistant. The pop-up panel opened over the home screen, listened, and closed by itself.
@@ -182,6 +211,11 @@ powershell -ExecutionPolicy Bypass -File tests\run-tests.ps1
 - Lock-screen panel: seen working on the phone (the user called a number and asked for "SBI customer care" while locked).
 - Screen control on the phone: "open WhatsApp then tap Chintu" opened Chintu's chat; "go home then tap Chrome" went home and tapped Chrome (Chrome opened); "go home then scroll right" ran without errors.
 - Logs show what Tony heard (`adb logcat -s Tony`), which helps find misunderstood phrases.
+- Version 1.3 on phone 1 (Dec 17): set a daily alarm with a label at 4:44; "turn off the 4:44 am alarm" switched off both alarms at that time
+  (and answered the "repeating alarm" question); "turn on the 4:44 am alarm" switched it back on; set and cancelled a 7-minute timer;
+  "open Clock and tell me which cities are in the world clock" (the agent read them off the screen); "open Settings and find the Android version"
+  ("Android 16"); "how much storage is left"; "turn on the flashlight and then turn it off"; "open YouTube and search lofi music".
+  Earlier: camera photos, Maps route with a stop and "avoid tolls", WhatsApp audio/video call screens, speaker on during a normal call, "check for updates".
 
 **Not tested yet (please try by voice)**
 - The "Should I send it?" step (it would message a real contact), Spotify playback, live conversation across apps, direct SMS on the lock screen.
@@ -193,7 +227,9 @@ powershell -ExecutionPolicy Bypass -File tests\run-tests.ps1
 - English commands only.
 - Wi-Fi and Bluetooth cannot be switched silently by apps (Android rule), so Tony opens the panel instead.
 - WhatsApp calls cannot be switched to speaker by Tony. Tap the speaker button in WhatsApp.
-- Messages and emails are never sent automatically. You always press Send.
+- Messages and emails are never sent without you: Tony asks "Should I send it?", and only your "yes" or "send message" presses Send.
+  The voice "send message" step was not tested on the phone (it would message a real contact).
+- Alarm on/off and timer cancel were tested on Xiaomi's Clock app. Other clock apps may label their buttons differently.
 
 ## Working 24/7
 
