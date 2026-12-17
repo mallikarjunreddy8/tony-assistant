@@ -98,6 +98,16 @@ public class Checks {
         p("clear my notes", "NOTES_CLEAR|null|null|-1|-1");
         p("take a selfie", "CAMERA|null|null|1|-1");
         p("take a photo", "CAMERA|null|null|0|-1");
+        p("click picture", "CAMERA|null|null|0|-1");
+        p("click a picture", "CAMERA|null|null|0|-1");
+        p("click photo", "CAMERA|null|null|0|-1");
+        p("click my photo", "CAMERA|null|null|1|-1");
+        p("click pic", "CAMERA|null|null|0|-1");
+        p("take picture", "CAMERA|null|null|0|-1");
+        p("capture a photo", "CAMERA|null|null|0|-1");
+        p("open camera and click a picture", "CAMERA|null|null|0|-1");
+        p("click a selfie", "CAMERA|null|null|1|-1");
+        p("take a photo with the front camera", "CAMERA|null|null|1|-1");
         p("translate good morning to Hindi", "TRANSLATE|good morning|hindi|-1|-1");
         p("how do you say thank you in Telugu", "TRANSLATE|thank you|telugu|-1|-1");
         p("today's news", "NEWS|null|null|-1|-1");

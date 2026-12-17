@@ -169,7 +169,11 @@ public class LockActivity extends Activity {
                 return;
             }
             if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) silence();
-            else reply.setText(Speech.message(error));
+            else if (keepTalking()) {
+                heard.setText(Speech.message(error));
+                if (recognizer != null) { recognizer.destroy(); recognizer = null; }
+                main.postDelayed(() -> { if (!listening && !isFinishing()) listen(); }, 2000);
+            } else reply.setText(Speech.message(error));
         }
         @Override public void onResults(Bundle results) {
             speechRetries = 0;
@@ -187,11 +191,18 @@ public class LockActivity extends Activity {
 
     // ---------------- answering ----------------
 
+    /** Live conversation: keep listening until "done" / "bye", while the screen is on. */
+    private boolean keepTalking() {
+        android.os.PowerManager pm = (android.os.PowerManager) getSystemService(POWER_SERVICE);
+        return new Prefs(this).live() && (pm == null || pm.isInteractive());
+    }
+
     private void silence() {
-        if (new Prefs(this).live() && misses++ < 1) {
-            heard.setText("I'm still here...");
+        if (keepTalking()) {
+            misses++;
+            heard.setText(misses >= 3 ? "Still here. Say \"done\" to close." : "I'm listening...");
             heard.setAlpha(0.6f);
-            main.postDelayed(this::listen, 300);
+            main.postDelayed(() -> { if (!listening && !isFinishing()) listen(); }, misses > 10 ? 1500 : 300);
         } else {
             reply.setText(misses > 1 ? "Bye for now." : "I didn't catch that. Tap the mic to try again.");
             closeLater(2500);

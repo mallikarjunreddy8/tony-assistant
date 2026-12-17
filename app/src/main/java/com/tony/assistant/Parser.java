@@ -129,6 +129,8 @@ public final class Parser {
                 two.add(k.type == Type.ASK ? new Command(Type.ASK, k.target, "inapp:" + app, -1, -1) : k);
             return two;
         }
+        Command cam = camera(clean(raw == null ? "" : raw));
+        if (cam != null) return new java.util.ArrayList<>(java.util.Collections.singletonList(cam));
         java.util.List<String> parts = new java.util.ArrayList<>();
         String rest = raw == null ? "" : raw.trim();
         while (true) {
@@ -183,6 +185,19 @@ public final class Parser {
         return out;
     }
 
+    /** "click picture", "take a photo", "click a selfie", "open camera and click a pic": camera + shutter. */
+    private static final Pattern CAMERA_SAID = Pattern.compile(
+            "^(?:(?:open|start|launch)(?: the| my)? camera(?: app)?,? (?:and then |and |then )?)?(?:please )?"
+            + "(?:take|click|capture|snap|shoot)(?: a| me a| my| one| the| an)? "
+            + "(?:photo|picture|pic|snap|photograph|selfie|image|snapshot)s?"
+            + "(?: of me| (?:with|using|from) (?:the )?(?:front|back|rear|selfie) camera)?(?: please)?$");
+
+    static Command camera(String s) {
+        if (!CAMERA_SAID.matcher(s).find()) return null;
+        boolean front = s.matches(".*\\b(?:selfie|my (?:photo|picture|pic)|of me|front)\\b.*");
+        return new Command(Type.CAMERA, null, null, front ? 1 : 0, -1);
+    }
+
     private static String nounOf(Type t) {
         switch (t) {
             case FLASH_ON: case FLASH_OFF: return "the flashlight";
@@ -197,6 +212,8 @@ public final class Parser {
         String s = clean(raw);
         Matcher x;
         if (s.isEmpty()) return Command.of(Type.HELLO);
+        Command cam = camera(s);
+        if (cam != null) return cam;
 
         if ((x = m("^(?:open |show )?(.+?) (?:app info|app details|app settings|app storage|app permissions)$", s)) != null)
             return Command.of(Type.APP_INFO, x.group(1)); // before the WhatsApp rules: "whatsapp app info"

@@ -41,14 +41,16 @@ final class TonySession extends VoiceInteractionSession {
     private int turn; // ignores late answers after the panel was closed / reopened
     private int misses; // times nothing was heard in a row (live conversation)
 
-    /** A live conversation is going on: it lasts until the user says "done" / "bye" or stays silent. */
+    /** A live conversation is going on: it lasts until the user says "done" / "bye" (or presses back). */
     static volatile boolean liveActive;
+    /** Tony is still doing what was asked (an app opening on top must not end the conversation). */
+    private static volatile boolean working;
     private static boolean steppingAside;
     private static String lastAnswer = "";
     private static final Handler RESHOW = new Handler(Looper.getMainLooper());
 
     private TextView heard, reply;
-    private View glow, mic;
+    private View glow, mic, card;
     private ObjectAnimator glowAnim;
 
     TonySession(Context c) { super(c); }
@@ -66,8 +68,8 @@ final class TonySession extends VoiceInteractionSession {
         reply = v.findViewById(R.id.reply);
         glow = v.findViewById(R.id.glow);
         mic = v.findViewById(R.id.panel_mic);
+        card = v.findViewById(R.id.card);
         ((TextView) v.findViewById(R.id.open_app)).setText(new Prefs(getContext()).assistantName().substring(0, 1).toUpperCase(Locale.ROOT));
-        v.findViewById(R.id.scrim).setOnClickListener(x -> hide());
         v.findViewById(R.id.card).setOnClickListener(x -> {});
         mic.setOnClickListener(x -> { if (listening) stopListening(); else listen(); });
         v.findViewById(R.id.open_app).setOnClickListener(x -> {
@@ -102,8 +104,20 @@ final class TonySession extends VoiceInteractionSession {
         main.postDelayed(this::listen, 200);
     }
 
+    /** Only the pill takes touches; the rest of the screen keeps working, so you can use the phone while Tony listens. */
+    @Override public void onComputeInsets(Insets out) {
+        super.onComputeInsets(out);
+        if (card == null || card.getWidth() == 0) return;
+        int[] at = new int[2];
+        card.getLocationInWindow(at);
+        out.contentInsets.set(0, 0, 0, 0);
+        out.touchableInsets = Insets.TOUCHABLE_INSETS_REGION;
+        out.touchableRegion.set(at[0], at[1], at[0] + card.getWidth(), at[1] + card.getHeight());
+    }
+
     @Override public void onHide() {
-        if (!steppingAside) liveActive = false; // closed by the user (tap outside / back) or by "done"
+        // Ends the conversation only when the user closed it (back / "done"), not when an app Tony opened covered it.
+        if (!steppingAside && !working) liveActive = false;
         steppingAside = false;
         showing = false;
         turn++;
@@ -163,6 +177,12 @@ final class TonySession extends VoiceInteractionSession {
                 // Speech service hiccup (e.g. 11 disconnected): new recognizer, listen again quietly.
                 if (recognizer != null) { recognizer.destroy(); recognizer = null; }
                 main.postDelayed(TonySession.this::listen, 400);
+            } else if (liveActive) {
+                // Live: never give up. Show the problem, then listen again a bit later.
+                if (error != SpeechRecognizer.ERROR_CLIENT) heard.setText(Speech.message(error));
+                if (recognizer != null) { recognizer.destroy(); recognizer = null; }
+                final int myTurn = turn;
+                main.postDelayed(() -> { if (myTurn == turn && showing && !listening) listen(); }, 2000);
             } else if (error != SpeechRecognizer.ERROR_CLIENT) show("", Speech.message(error));
         }
         @Override public void onResults(Bundle results) {
@@ -181,12 +201,15 @@ final class TonySession extends VoiceInteractionSession {
 
     // ---------------- answering ----------------
 
-    /** Nothing heard. In a live conversation, wait once more; then close. */
+    /** Nothing heard. In a live conversation, keep listening until "done" / "bye"; otherwise close. */
     private void silence() {
-        if (new Prefs(getContext()).live() && misses++ < 1) {
-            heard.setText("I'm still here...");
+        if (liveActive) {
+            misses++;
+            heard.setText(misses >= 3 ? "Still here. Say \"done\" to close." : "I'm listening...");
             heard.setAlpha(0.6f);
-            main.postDelayed(this::listen, 300);
+            final int myTurn = turn;
+            // After a long quiet spell, wait a little between tries to save battery.
+            main.postDelayed(() -> { if (myTurn == turn && showing && !listening) listen(); }, misses > 10 ? 1500 : 300);
         } else {
             show("", misses > 1 ? "Bye for now. Say Tony when you need me." : "I didn't catch that. Tap the mic to try again.");
             hideLater(2500);
@@ -204,6 +227,7 @@ final class TonySession extends VoiceInteractionSession {
         final int myTurn = turn;
         final StringBuilder shown = new StringBuilder();
         show(said, "");
+        working = true;
         // Every instruction in the sentence runs in order, even if an app opens on top of the panel.
         Runner.handle(getContext(), actions, BRAIN, WORKER, said, new Runner.Ui() {
             @Override public void step(String reply) {
@@ -214,7 +238,13 @@ final class TonySession extends VoiceInteractionSession {
             @Override public void thinking() { show(said, shown.length() > 0 ? shown + "\nThinking..." : "Thinking..."); }
             @Override public void progress(String t) { show(said, shown.length() > 0 ? shown + "\n" + t : t); }
             @Override public void finished(String all, boolean launched, boolean expectsAnswer) {
-                if (myTurn != turn) { Voice.say(getContext(), all, null); return; } // panel already closed
+                working = false;
+                if (myTurn != turn) {
+                    // The panel was covered by an app Tony opened. In a live conversation, come back afterwards.
+                    if (liveActive) { lastAnswer = all; comeBackAfter(all); }
+                    else Voice.say(getContext(), all, null);
+                    return;
+                }
                 if (expectsAnswer) {
                     // Tony asked a question: speak it, then listen for the answer.
                     Voice.say(getContext(), all, () -> { if (myTurn == turn) listen(); });
@@ -223,9 +253,7 @@ final class TonySession extends VoiceInteractionSession {
                     lastAnswer = all;
                     steppingAside = true;
                     main.postDelayed(TonySession.this::hide, 300);
-                    Voice.say(getContext(), all, () -> RESHOW.postDelayed(() -> {
-                        if (liveActive && !showing) TonyInteractionService.showPanel(true);
-                    }, 1200));
+                    comeBackAfter(all);
                 } else if (launched) {
                     // Another app opened: get out of the way and keep talking in the background.
                     Voice.say(getContext(), all, null);
@@ -238,6 +266,19 @@ final class TonySession extends VoiceInteractionSession {
                 }
             }
         });
+    }
+
+    /** Speaks, then shows the panel again in the same conversation (also if the speech never reports back). */
+    private void comeBackAfter(String text) {
+        final boolean[] done = {false};
+        Runnable back = () -> {
+            if (done[0]) return;
+            done[0] = true;
+            RESHOW.removeCallbacksAndMessages(null);
+            RESHOW.postDelayed(() -> { if (liveActive && !showing) TonyInteractionService.showPanel(true); }, 1200);
+        };
+        Voice.say(getContext(), text, back);
+        main.postDelayed(back, 2500 + 90L * text.length()); // backup in case the speech engine never says it finished
     }
 
     private void speakThenHide(String text) {
