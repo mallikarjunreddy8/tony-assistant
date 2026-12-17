@@ -1,0 +1,10 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- ring -->
+    <path android:strokeColor="#FF35D0FF" android:strokeWidth="3"
+        android:pathData="M54,26a28,28 0,1 1,0 56a28,28 0,1 1,0 -56z" />
+    <!-- letter T -->
+    <path android:fillColor="#FFE8F1FF" android:pathData="M40,38h28v7h-10.5v27h-7v-27h-10.5z" />
+    <!-- sound dots -->
+    <path android:fillColor="#FF35D0FF" android:pathData="M51,76.5a3,3 0,1 1,6 0a3,3 0,1 1,-6 0z" />
+</vector>

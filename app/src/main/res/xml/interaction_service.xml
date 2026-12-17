@@ -1,0 +1,6 @@
+<voice-interaction-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:sessionService="com.tony.assistant.TonySessionService"
+    android:recognitionService="com.tony.assistant.TonyRecognitionService"
+    android:settingsActivity="com.tony.assistant.MainActivity"
+    android:supportsAssist="true"
+    android:supportsLaunchVoiceAssistFromKeyguard="true" />

@@ -1,0 +1,30 @@
+plugins { id 'com.android.application' version '8.13.2' }
+// Optional: build outside OneDrive to avoid file-lock problems, e.g. set TONY_BUILD=C:\temp\tony-build
+if (System.getenv('TONY_BUILD')) layout.buildDirectory.set(file(System.getenv('TONY_BUILD')))
+
+android {
+    namespace 'com.tony.assistant'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'com.tony.assistant'
+        minSdk 26
+        targetSdk 35
+        versionCode 2
+        versionName '1.1'
+        // GitHub "owner/repo" that publishes releases with an asset named Tony-<versionCode>.apk
+        buildConfigField "String", "UPDATE_REPO", "\"${project.findProperty('tonyRepo') ?: ''}\""
+        ndk { abiFilters 'arm64-v8a' }
+    }
+    buildFeatures { buildConfig true }
+    buildTypes { release { minifyEnabled false } }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    // Offline wake word ("Tony") - Vosk, Apache-2.0
+    implementation 'com.alphacephei:vosk-android:0.3.75@aar'
+    implementation 'net.java.dev.jna:jna:5.18.1@aar'
+}
