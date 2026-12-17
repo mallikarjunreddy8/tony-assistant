@@ -40,8 +40,9 @@ git push origin HEAD --tags
 if ($LASTEXITCODE) { throw "git push failed" }
 
 # 4. GitHub Release with the APK (token from Git's own credential store, never printed)
-$cred = "protocol=https`nhost=github.com`n`n" | git credential fill
-$token = ($cred | Select-String '^password=(.+)$').Matches.Groups[1].Value
+$cred = ("protocol=https`nhost=github.com`n`n" | git credential fill) -join "`n"
+$token = $null
+if ($cred -match '(?m)^password=(.+)$') { $token = $Matches[1].Trim() }
 if (-not $token) { throw "No GitHub login found for Git. Run 'git push' once and sign in." }
 $headers = @{ Authorization = "Bearer $token"; Accept = "application/vnd.github+json"; "User-Agent" = "tony-release" }
 $body = @{ tag_name = "v$name"; name = "Tony $name"; body = $Notes } | ConvertTo-Json
